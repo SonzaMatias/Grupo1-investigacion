@@ -19,8 +19,38 @@ function Obtener-Servicios {
     return @($lista | Sort-Object Servicio, Nombre)
 }
 
-function Obtener-Worker1($servicios) {
-    return (@($servicios | Where-Object { $_.Servicio -eq "worker" } | Sort-Object Nombre) | Select-Object -First 1)
+function Seleccionar-Worker($servicios, $accion) {
+    $workers = @($servicios | Where-Object { $_.Servicio -eq "worker" } | Sort-Object Nombre)
+    if ($workers.Count -eq 0) {
+        Write-Host "`n[AVISO] No se encontraron contenedores 'worker'." -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+        return $null
+    }
+    if ($workers.Count -eq 1) {
+        return $workers[0]
+    }
+    Write-Host "`nElegi que worker queres $accion (Esc para cancelar):" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $workers.Count; $i++) {
+        $w = $workers[$i]
+        Write-Host "  [$($i + 1)] $($w.Nombre) ($($w.Estado.ToUpper()))"
+    }
+    Write-Host "Numero: " -NoNewline
+    $teclaObj = [Console]::ReadKey($true)
+    if ($teclaObj.Key -eq "Escape") {
+        Write-Host "Cancelado"
+        return $null
+    }
+    $ch = $teclaObj.KeyChar.ToString()
+    Write-Host $ch
+    if ($ch -match "^[1-9]$") {
+        $idx = [int]$ch - 1
+        if ($idx -lt $workers.Count) {
+            return $workers[$idx]
+        }
+    }
+    Write-Host "[AVISO] Opcion invalida." -ForegroundColor Yellow
+    Start-Sleep -Seconds 1
+    return $null
 }
 
 function Esperar-Tecla {
@@ -35,8 +65,9 @@ function Alternar-Servicio($nombreServicio, $servicios) {
         Start-Sleep -Seconds 2
         return
     }
-    $algunoActivo = @($items | Where-Object { $_.Estado -eq "running" -or $_.Estado -eq "paused" }).Count -gt 0
-    if ($algunoActivo) {
+    $activos = @($items | Where-Object { $_.Estado -eq "running" -or $_.Estado -eq "paused" })
+    $todosActivos = ($activos.Count -eq $items.Count)
+    if ($todosActivos) {
         Write-Host "`n>>> Deteniendo '$nombreServicio'..." -ForegroundColor Yellow
         foreach ($i in @($items | Where-Object { $_.Estado -eq "paused" })) {
             docker unpause $i.Nombre | Out-Null
@@ -95,7 +126,7 @@ SELECT * FROM m3.inbox_eventos ORDER BY calif_id;
 \echo === [M3] m3.conductores_reputacion ===
 SELECT * FROM m3.conductores_reputacion ORDER BY conductor;
 "@
-    $sql.Replace("`r", "") | docker compose exec -T db psql -U usuario_tp -d bd_pedidos
+    $sql.Replace("`r", "") | docker compose exec -T db psql -U usuario_tp -d bd_pedidos -P footer=off
 }
 
 function Limpiar-Datos($servicios) {
@@ -159,9 +190,9 @@ function Dibujar-Menu($servicios) {
     Write-Host "  [T] Ver las 4 tablas de PostgreSQL    (m2 y m3)"
     Write-Host "  [L] Limpiar tablas (ID=1) y purgar colas RabbitMQ"
     Write-Host "  [R] Apagar / Encender RELAY           (congela PENDIENTE en Outbox)"
-    Write-Host "  [W] Apagar / Encender WORKERS (todos) (congela Ready en RabbitMQ)"
-    Write-Host "  [P] Pausar / Reanudar WORKER 1        (congela Unacked + candado)"
-    Write-Host "  [K] MATAR WORKER 1 de golpe (SIGKILL) (simula crash -> redelivery)"
+    Write-Host "  [W] Apagar / Encender WORKERS         (revive caidos o apaga todos)"
+    Write-Host "  [P] Pausar / Reanudar WORKER (1 o 2)  (congela Unacked + candado)"
+    Write-Host "  [K] MATAR WORKER (1 o 2) (SIGKILL)    (simula crash -> redelivery)"
     Write-Host "  [B] Apagar / Encender BROKER          (prueba Dual-Write vs Outbox)"
     Write-Host "  [D] Apagar / Encender BD              (prueba resiliencia ante DB)"
     Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
@@ -171,7 +202,7 @@ function Dibujar-Menu($servicios) {
     Write-Host "Presiona una tecla: " -NoNewline
 }
 
-while ($true) {
+:menu while ($true) {
     $servicios = @(Obtener-Servicios)
     Dibujar-Menu $servicios
 
@@ -214,29 +245,30 @@ while ($true) {
         "B" { Alternar-Servicio "broker" $servicios }
         "D" { Alternar-Servicio "db" $servicios }
         "P" {
-            $w1 = Obtener-Worker1 $servicios
-            if (-not $w1) {
-                Write-Host "`n[AVISO] No se encontro worker-1." -ForegroundColor Yellow
-                Start-Sleep -Seconds 2
-            } elseif ($w1.Estado -eq "running") {
-                Write-Host "`n>>> Pausando $($w1.Nombre) (mantiene Unacked y candado PG)..." -ForegroundColor Yellow
-                docker pause $w1.Nombre
-            } elseif ($w1.Estado -eq "paused") {
-                Write-Host "`n>>> Reanudando $($w1.Nombre)..." -ForegroundColor Green
-                docker unpause $w1.Nombre
-            } else {
-                Write-Host "`n[AVISO] $($w1.Nombre) esta detenido ($($w1.Estado)). Encendelo con [W] o [A]." -ForegroundColor Red
-                Start-Sleep -Seconds 2
+            $w = Seleccionar-Worker $servicios "pausar / reanudar"
+            if ($null -ne $w) {
+                if ($w.Estado -eq "running") {
+                    Write-Host "`n>>> Pausando $($w.Nombre) (mantiene Unacked y candado PG)..." -ForegroundColor Yellow
+                    docker pause $w.Nombre
+                } elseif ($w.Estado -eq "paused") {
+                    Write-Host "`n>>> Reanudando $($w.Nombre)..." -ForegroundColor Green
+                    docker unpause $w.Nombre
+                } else {
+                    Write-Host "`n[AVISO] $($w.Nombre) esta detenido ($($w.Estado)). Encendelo con [W] o [A]." -ForegroundColor Red
+                    Start-Sleep -Seconds 2
+                }
             }
         }
         "K" {
-            $w1 = Obtener-Worker1 $servicios
-            if ($w1 -and ($w1.Estado -eq "running" -or $w1.Estado -eq "paused")) {
-                Write-Host "`n>>> Matando abruptamente $($w1.Nombre) (SIGKILL)..." -ForegroundColor Red
-                docker kill $w1.Nombre
-            } else {
-                Write-Host "`n[AVISO] worker-1 no esta activo para matar." -ForegroundColor Yellow
-                Start-Sleep -Seconds 1
+            $w = Seleccionar-Worker $servicios "matar (SIGKILL)"
+            if ($null -ne $w) {
+                if ($w.Estado -eq "running" -or $w.Estado -eq "paused") {
+                    Write-Host "`n>>> Matando abruptamente $($w.Nombre) (SIGKILL)..." -ForegroundColor Red
+                    docker kill $w.Nombre
+                } else {
+                    Write-Host "`n[AVISO] $($w.Nombre) no esta activo para matar." -ForegroundColor Yellow
+                    Start-Sleep -Seconds 1
+                }
             }
         }
         "A" {
@@ -255,7 +287,7 @@ while ($true) {
                 docker compose up -d --build --scale worker=2
             }
         }
-        "F" { continue }
-        "Q" { break }
+        "F" { }
+        "Q" { break menu }
     }
 }

@@ -2,6 +2,7 @@ import json
 import time
 import pika
 from comun import COLA_M2, COLA_DLQ, transaccion_bd, conectar_broker, log_flujo
+import psycopg2
 
 def procesar_mensaje(canal, method, properties, body):
     time.sleep(0.2)  # Micropausa para mantener el orden visual de logs en Docker
@@ -48,7 +49,7 @@ def procesar_mensaje(canal, method, properties, body):
                 else:
                     # Simulación de procesamiento pesado asíncrono (40s en estado Unacked)
                     log_flujo(calificacion_id, "PASO 3", "WORKER M3 PROCESANDO", f"Candado adquirido. Recalculando reputación de '{conductor_id}' (demora 40s; Unacked)...")
-                    time.sleep(40)
+                    time.sleep(10)
 
                     # Upsert atómico de la reputación del conductor en el esquema M3
                     cursor.execute(
@@ -86,7 +87,7 @@ def procesar_mensaje(canal, method, properties, body):
         canal.basic_ack(delivery_tag=method.delivery_tag)
         log_flujo(calificacion_id, "PASO 4", "WORKER M3 -> BROKER", "Señal ACK enviada a RabbitMQ. Ciclo completado.\n")
 
-    except Exception as error:
+    except psycopg2.Error as error:
         log_flujo(calificacion_id, "ERROR", "WORKER M3", f"Fallo transitorio en BD M3 ({type(error).__name__}). Esperando 3s antes de NACK con requeue...")
         time.sleep(3)
         canal.basic_nack(delivery_tag=method.delivery_tag, requeue=True)

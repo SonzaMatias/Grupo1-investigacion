@@ -122,7 +122,7 @@ def resumen_sistema():
         total_m2 = cursor.fetchone()[0]
         cursor.execute("SELECT estado, COUNT(*) FROM m2.outbox_eventos GROUP BY estado;")
         outbox_m2 = dict(cursor.fetchall())
-        cursor.execute("SELECT id FROM m2.calificaciones WHERE id NOT IN (SELECT calificacion_id FROM m2.outbox_eventos) ORDER BY id;")
+        cursor.execute("SELECT id FROM m2.calificaciones WHERE id NOT IN (SELECT calif_id FROM m2.outbox_eventos) ORDER BY id;")
         huerfanas = [f[0] for f in cursor.fetchall()]
 
         cursor.execute("SELECT id FROM m2.calificaciones WHERE id NOT IN (SELECT calif_id FROM m2.outbox_eventos) ORDER BY id;")

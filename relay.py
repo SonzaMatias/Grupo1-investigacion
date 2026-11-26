@@ -37,7 +37,10 @@ def retransmitir_eventos_outbox():
         time.sleep(3)
     finally:
         if conexion_broker and conexion_broker.is_open:
-            conexion_broker.close()
+            try:
+                conexion_broker.close()
+            except Exception:
+                pass
 
 if __name__ == "__main__":
     print("[INICIO RELAY M2] Proceso Outbox Relay activo y blindado (sondeo cada 1s)...")
